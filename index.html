@@ -1141,7 +1141,203 @@ openOrder=id=>{orderedByOpenCore(id);const order=orders.find(order=>order.id===i
 const orderedByApprovalCore=openApprovalOrder;
 openApprovalOrder=id=>{orderedByApprovalCore(id);const order=approvalAccessOrders().find(order=>order.id===id);if(order&&!approvalOrderDetailPanel.classList.contains("hidden"))approvalOrderDetailPanel.querySelector(".panel-body")?.insertAdjacentHTML("afterbegin",'<div class="grid">'+orderedBySummary(order)+'</div>')};
 
-const appVersionLabel=document.createElement("p");appVersionLabel.className="browser-note";appVersionLabel.style.cssText="text-align:center;padding:12px";appVersionLabel.textContent="App version 2026.11.05.1";document.querySelector("main").appendChild(appVersionLabel);
+const standardsListName = "WorkwearStandards";
+const standardsRecordTitle = "Company workwear standards";
+const standardsColumns = ["StandardsData", "StandardsDataContinuation"];
+let standardsData = null;
+let standardsStatus = "Sign in with Microsoft to see workwear standards.";
+
+function standardCompanyKey(name) {
+ const key = catalogueKey(name).replace(/^\d+\s*[-–]\s*/, "").replace(/^adi /, "");
+ const aliases = {
+  "automotive services": "automotive",
+  "vt lift & escalator consultancy": "vt"
+ };
+ return aliases[key] || key;
+}
+
+function validateStandards(data) {
+ const nonempty = value => typeof value === "string" && !!value.trim();
+ if (!nonempty(data?.source) || !Array.isArray(data.standards) || !data.standards.length ||
+     !data.standards.every(row => nonempty(row?.company) && nonempty(row.role) &&
+      typeof row.location === "string" && typeof row.specialist === "string" &&
+      Array.isArray(row.items) && row.items.every(item => Array.isArray(item) &&
+       item.length === 2 && nonempty(item[0]) &&
+       (item[1] === null || typeof item[1] === "string" || Number.isFinite(item[1]))))) {
+  throw Error("Choose a valid workwear standards import file.");
+ }
+ return data;
+}
+
+function renderStandardPreview(select, preview) {
+ const row = standardsData?.standards[Number(select.value)];
+ if (!select.value || !row) {
+  preview.innerHTML = "";
+  return;
+ }
+ preview.innerHTML = '<div class="editor"><h4>Included in this standard</h4>' +
+  (row.items.length ? '<ul>' + row.items.map(([item, qty]) =>
+   '<li>' + esc(item) + (qty === null ? ' (quantity unspecified)' : ' · ' + esc(qty)) + '</li>').join("") + '</ul>'
+   : '<p>No standard items are listed.</p>') +
+  (row.specialist ? '<p><strong>Specialist workwear</strong></p><div style="white-space:pre-line">' +
+   esc(row.specialist) + '</div>' : '') +
+  '<p class="help">Source: ' + esc(standardsData.source) + '</p></div>';
+}
+
+function renderStandardPicker(company, select, preview, status) {
+ const previous = select.value;
+ const options = standardsData && company ? standardsData.standards.map((row, index) => ({row, index}))
+  .filter(({row}) => standardCompanyKey(row.company) === standardCompanyKey(company))
+  .sort((a, b) => a.row.role.localeCompare(b.row.role) || a.row.location.localeCompare(b.row.location)) : [];
+ select.replaceChildren(new Option("Choose a role and location", ""), ...options.map(({row, index}) =>
+  new Option([row.role, row.location].filter(Boolean).join(" — "), index)));
+ if (Array.from(select.options).some(option => option.value === previous)) select.value = previous;
+ select.disabled = !options.length;
+ status.textContent = !standardsData ? standardsStatus : !company ? "Choose an adi company to see its standards."
+  : options.length ? "" : "No standards are listed for this company.";
+ renderStandardPreview(select, preview);
+}
+
+function renderWorkwearStandards() {
+ const reviewCompany = $("reviewStandardCompany");
+ const previous = reviewCompany.value;
+ const names = [...new Set(standardsData?.standards.map(row => row.company) || [])].sort((a, b) => a.localeCompare(b));
+ reviewCompany.replaceChildren(new Option("Choose an adi company", ""), ...names.map(name => new Option(name, name)));
+ reviewCompany.value = names.includes(previous) ? previous : "";
+ reviewCompany.disabled = !names.length;
+ renderStandardPicker(reviewCompany.value, $("reviewStandard"), $("reviewStandardPreview"), $("reviewStandardStatus"));
+ renderStandardPicker($("company").value, $("requestStandard"), $("requestStandardPreview"), $("requestStandardStatus"));
+ $("standardsImport").classList.toggle("hidden", !m365Token || !canOpenView("admin"));
+}
+
+async function loadWorkwearStandards() {
+ standardsData = null;
+ standardsStatus = "Loading workwear standards…";
+ renderWorkwearStandards();
+ try {
+  const items = await getListItems(standardsListName);
+  const record = items.find(item => item.fields?.Title === standardsRecordTitle);
+  if (record) {
+   const data = standardsColumns.map(name => record.fields[name] || "").join("");
+   standardsData = validateStandards(JSON.parse(data));
+  }
+  standardsStatus = "Workwear standards have yet to be imported.";
+ } catch (error) {
+  if (/list was not found/i.test(error.message)) standardsStatus = "Workwear standards have yet to be imported.";
+  else {
+   console.error(error);
+   standardsStatus = "Workwear standards could not be loaded. Refresh the page to try again.";
+  }
+ }
+ renderWorkwearStandards();
+}
+
+async function importWorkwearStandards() {
+ const file = $("standardsImportFile").files[0];
+ if (!file || !m365Token || !canOpenView("admin")) return;
+ const button = $("importStandardsButton");
+ button.disabled = true;
+ try {
+  const data = validateStandards(JSON.parse(await file.text()));
+  const chars = Array.from(JSON.stringify(data));
+  if (chars.length > 60000 * standardsColumns.length) throw Error("The standards import file is too large.");
+  if (!confirm("Publish " + data.standards.length + " standards to both workwear request forms?")) return;
+  try {
+   await findSharePointList(standardsListName);
+  } catch (error) {
+   if (!/list was not found/i.test(error.message)) throw error;
+   await graphRequest("/sites/" + M365_CONFIG.siteId + "/lists", {
+    method: "POST",
+    body: JSON.stringify({displayName: standardsListName, list: {template: "genericList"},
+     columns: standardsColumns.map(name => ({name, text: {allowMultipleLines: true, textType: "plain"}}))})
+   });
+  }
+  delete listDefinitionCache[standardsListName];
+  const definition = await getListDefinition(standardsListName);
+  if (!standardsColumns.every(name => definition.columns.some(column => column.name === name && column.text?.allowMultipleLines))) {
+   throw Error("WorkwearStandards needs plain Multiple lines of text columns named " + standardsColumns.join(" and ") + ".");
+  }
+  const records = await getListItems(standardsListName);
+  const existing = records.find(item => item.fields?.Title === standardsRecordTitle);
+  const values = [{aliases: ["Title"], value: standardsRecordTitle}, ...standardsColumns.map((name, index) => ({
+   aliases: [name], value: chars.slice(index * 60000, (index + 1) * 60000).join("")
+  }))];
+  if (existing) await updateSharePointItem(standardsListName, existing.id, values);
+  else await createSharePointItem(standardsListName, values);
+  await loadWorkwearStandards();
+  if (!standardsData) throw Error("SharePoint saved the import, but the app could not read it back.");
+  $("standardsImportFile").value = "";
+  say(data.standards.length + " workwear standards published.");
+ } catch (error) {
+  say("Workwear standards import failed. " + error.message, false);
+ } finally {
+  button.disabled = false;
+ }
+}
+
+$("company").closest(".field").insertAdjacentHTML("afterend", `
+ <div class="field wide">
+  <label for="requestStandard">Workwear standard (optional)</label>
+  <select id="requestStandard" aria-describedby="requestStandardStatus"></select>
+  <div id="requestStandardStatus" class="help" role="status"></div>
+  <div id="requestStandardPreview" aria-live="polite"></div>
+ </div>`);
+$("orderView").insertAdjacentHTML("afterend", `
+ <section id="standardsView" class="view hidden">
+  <div class="view-title"><h2>Workwear standards</h2></div>
+  <section class="panel">
+   <div class="panel-body grid">
+    <div class="field"><label for="reviewStandardCompany">adi company</label><select id="reviewStandardCompany"></select></div>
+    <div class="field"><label for="reviewStandard">Role and location</label><select id="reviewStandard" aria-describedby="reviewStandardStatus"></select></div>
+    <div id="reviewStandardStatus" class="wide help" role="status"></div>
+    <div id="reviewStandardPreview" class="wide" aria-live="polite"></div>
+   </div>
+  </section>
+  <section id="standardsImport" class="panel hidden">
+   <div class="panel-head"><h3>Import workwear standards</h3></div>
+   <div class="panel-body field">
+    <label for="standardsImportFile">Standards import file (.json)</label>
+    <input type="file" id="standardsImportFile" accept=".json,application/json">
+    <div class="actions"><button type="button" class="btn primary" id="importStandardsButton">Publish standards</button></div>
+   </div>
+  </section>
+ </section>`);
+const standardsNav = document.createElement("button");
+standardsNav.type = "button";
+standardsNav.dataset.view = "standards";
+standardsNav.textContent = "Workwear standards";
+standardsNav.onclick = () => secureNavigate("standards");
+document.querySelector('.nav [data-view="order"]').after(standardsNav);
+const standardsPermissionsCore = canOpenView;
+canOpenView = view => view === "standards" ? Boolean(m365Token && currentAccess.role && !isRequestFormOnly())
+ : standardsPermissionsCore(view);
+$("standardsView").querySelector("#importStandardsButton").onclick = importWorkwearStandards;
+$("reviewStandardCompany").addEventListener("change", renderWorkwearStandards);
+$("company").addEventListener("change", renderWorkwearStandards);
+$("reviewStandard").addEventListener("change", () => renderStandardPreview($("reviewStandard"), $("reviewStandardPreview")));
+$("requestStandard").addEventListener("change", () => renderStandardPreview($("requestStandard"), $("requestStandardPreview")));
+const standardsCompaniesCore = renderCompanies;
+renderCompanies = () => {
+ standardsCompaniesCore();
+ renderWorkwearStandards();
+};
+const standardsAccessCore = loadM365Access;
+loadM365Access = async () => {
+ await standardsAccessCore();
+ if (m365Token && currentAccess.role) await loadWorkwearStandards();
+};
+const standardsSubmitCore = $("submitOrder").onclick;
+$("submitOrder").onclick = async () => {
+ try {
+  await standardsSubmitCore();
+ } finally {
+  renderWorkwearStandards();
+ }
+};
+applyMenuPermissions();
+renderWorkwearStandards();
+
+const appVersionLabel=document.createElement("p");appVersionLabel.className="browser-note";appVersionLabel.style.cssText="text-align:center;padding:12px";appVersionLabel.textContent="App version 2026.12.08.1";document.querySelector("main").appendChild(appVersionLabel);
 updateFormSignIn();initialiseM365();
 </script></body></html>
 
