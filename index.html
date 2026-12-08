@@ -314,8 +314,8 @@ renderOrders=()=>{cancelledValueRenderCore();document.querySelectorAll("#ordersB
 
 /* Standalone employee request link: presentation-only separation from management. */
 function applyEmployeeRequestMode(){const embedded=new URLSearchParams(location.search).get("embed")==="1",formOnly=isRequestFormOnly();document.body.classList.toggle("employee-request-mode",formOnly);document.body.classList.toggle("embed-mode",embedded);document.querySelector("header .nav").classList.toggle("hidden",formOnly);if(formOnly)displayView("order")}
-const formSignIn=document.createElement("button");formSignIn.type="button";formSignIn.className="btn primary";formSignIn.textContent="Sign in with Microsoft";formSignIn.onclick=async()=>{formSignIn.disabled=true;try{await connectM365(true);if(m365Token)await verifyM365Connection()}catch(error){say("The latest request form data could not be loaded: "+error.message,false)}finally{formSignIn.disabled=false;updateFormSignIn()}};$("orderView").querySelector(".view-title").appendChild(formSignIn);
-function updateFormSignIn(){formSignIn.classList.toggle("hidden",!isRequestFormOnly()||!!m365Token)}
+const formSignIn=document.createElement("button");formSignIn.type="button";formSignIn.className="btn primary hidden";formSignIn.textContent="Sign in with Microsoft";formSignIn.onclick=async()=>{formSignIn.disabled=true;try{await connectM365(true);if(m365Token)await verifyM365Connection()}catch(error){say("The latest request form data could not be loaded: "+error.message,false)}finally{formSignIn.disabled=false;updateFormSignIn()}};$("orderView").querySelector(".view-title").appendChild(formSignIn);
+function updateFormSignIn(){formSignIn.classList.add("hidden")}
 window.addEventListener("hashchange",applyEmployeeRequestMode);
 applyEmployeeRequestMode();
 
