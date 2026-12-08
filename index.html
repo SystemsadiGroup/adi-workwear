@@ -1198,6 +1198,10 @@ function renderStandardPicker(company, select, preview, status) {
  renderStandardPreview(select, preview);
 }
 
+function canPublishWorkwearStandards() {
+ return Boolean(m365Token && roleKey(currentAccess.role) === "system admin");
+}
+
 function renderWorkwearStandards() {
  const reviewCompany = $("reviewStandardCompany");
  const previous = reviewCompany.value;
@@ -1207,7 +1211,7 @@ function renderWorkwearStandards() {
  reviewCompany.disabled = !names.length;
  renderStandardPicker(reviewCompany.value, $("reviewStandard"), $("reviewStandardPreview"), $("reviewStandardStatus"));
  renderStandardPicker($("company").value, $("requestStandard"), $("requestStandardPreview"), $("requestStandardStatus"));
- $("standardsImport").classList.toggle("hidden", !m365Token || !canOpenView("admin"));
+ $("standardsImport").classList.toggle("hidden", !canPublishWorkwearStandards());
 }
 
 async function loadWorkwearStandards() {
@@ -1234,7 +1238,7 @@ async function loadWorkwearStandards() {
 
 async function importWorkwearStandards() {
  const file = $("standardsImportFile").files[0];
- if (!file || !m365Token || !canOpenView("admin")) return;
+ if (!file || !canPublishWorkwearStandards()) return;
  const button = $("importStandardsButton");
  button.disabled = true;
  try {
